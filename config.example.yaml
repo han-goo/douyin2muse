@@ -1,0 +1,43 @@
+# douyin2muse 配置示例
+# 复制为 config.yaml 后修改；CLI 默认读取当前目录的 config.yaml，也可用 --config 指定。
+# 所有 API Key 一律通过环境变量注入，不要写进本文件。
+
+llm:
+  # 任意 OpenAI 兼容端点：OpenAI / 豆包(火山方舟) / DeepSeek / 通义 / 本地 vLLM 等
+  base_url: https://api.openai.com/v1
+  api_key_env: OPENAI_API_KEY     # 从该环境变量读取 Key
+  model: gpt-4o-mini              # 建议使用支持视觉的模型以读取关键帧
+  vision: true                    # false 则仅凭转写文本生成分镜（画面细节会标注不确定）
+  temperature: 0.2
+  timeout: 180
+
+asr:
+  backend: faster-whisper         # faster-whisper(本地, 需 pip install .[asr]) | openai(云端) | mock(离线演示)
+  model: small                    # faster-whisper 模型尺寸; openai 后端填 whisper-1
+  language: zh
+  base_url: https://api.openai.com/v1
+  api_key_env: OPENAI_API_KEY
+
+parse:
+  timeout: 15
+  max_redirects: 5
+  user_agent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+
+keyframes:
+  max_frames: 12                  # 送入 LLM 的关键帧上限
+  scene_threshold: 0.3            # ffmpeg 场景切换检测阈值(0~1)
+
+style:
+  anime_style: "日式2D动漫风格，赛璐璐上色，干净线稿，柔和光影，电影感构图"
+  aspect_ratio: "9:16"            # 与原视频画幅保持一致
+  fps: 24
+  negative_prompt: "写实, 真人, 3D渲染, 水印, 字幕, 文字, logo, 多余手指, 肢体畸形, 模糊, 低画质"
+
+image:
+  # 可选：调用 OpenAI 兼容图像接口直接生成角色三视图定模图（--gen-sheets）
+  # 默认关闭：三视图提示词会写入脚本包，可交给 Muse 或任意文生图工具生成
+  enabled: false
+  base_url: https://api.openai.com/v1
+  api_key_env: OPENAI_API_KEY
+  model: gpt-image-1
+  size: "1536x1024"

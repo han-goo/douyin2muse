@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "douyin2muse"
+version = "0.1.0"
+description = "解析抖音分享链接，提取完整分镜脚本与角色三视图定模，产出可直接交给 Muse 等视频生成 Agent 的动漫风格复刻指令包"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "douyin2muse contributors" }]
+keywords = ["douyin", "storyboard", "anime", "video-generation", "muse", "ai-agent"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Multimedia :: Video",
+]
+dependencies = [
+    "requests>=2.28",
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+asr = ["faster-whisper>=1.0"]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+douyin2muse = "douyin2muse.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
