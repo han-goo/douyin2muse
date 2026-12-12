@@ -1,4 +1,5 @@
 """分享链接解析单元测试（全部离线，HTTP 用 mock）。"""
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -82,3 +83,28 @@ def test_resolve_source_end_to_end(mock_resolve, mock_meta):
 def test_resolve_source_no_link():
     with pytest.raises(ParseError, match="未在输入中找到抖音链接"):
         resolve_source("纯文案没有链接", {})
+
+
+@patch("douyin2muse.share_parser.requests.Session")
+def test_relative_redirect_and_public_metadata(session):
+    data = {"item": {"desc": "样例", "author": {"nickname": "示例作者"},
+                     "video": {"duration": 12345, "play_addr": {
+                         "url_list": ["https://www.douyin.com/playwm/abc/"]}}}}
+    page = _ok()
+    page.text = f"<script>window._ROUTER_DATA = {json.dumps(data)}; </script>"
+    request = session.return_value.get
+    request.side_effect = [_redirect("/video/123"), _ok(), page]
+    result = resolve_source(SHARE_TEXT, {})
+    assert result["final_url"] == "https://v.douyin.com/video/123"
+    assert result["duration"] == 12.35
+    assert result["author"] == "示例作者"
+    assert result["play_url"] == "https://www.douyin.com/playwm/abc/"
+    assert all(not call.kwargs["allow_redirects"] for call in request.call_args_list)
+
+
+@patch("douyin2muse.share_parser.requests.Session")
+def test_share_page_rejects_external_redirect(session):
+    session.return_value.get.side_effect = [_redirect("//other.example/video/123")]
+    with pytest.raises(ParseError, match="非抖音域名"):
+        resolve_source("https://www.douyin.com/video/123", {})
+    session.return_value.get.assert_called_once()

@@ -111,7 +111,7 @@ def load_transcript_file(path: str, default_duration: Optional[float] = None) ->
     1. 带时间戳：``[0.00-5.20] 台词`` 或 ``0.00-5.20 台词``
     2. 纯文本：每行一句，按已知视频时长均分；未知时长则每句估 4 秒。
     """
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, "r", encoding="utf-8-sig") as f:
         lines = [ln.strip() for ln in f if ln.strip()]
     if not lines:
         raise ASRError(f"转写稿为空: {path}")

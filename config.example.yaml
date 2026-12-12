@@ -12,7 +12,7 @@ llm:
   timeout: 180
 
 asr:
-  backend: faster-whisper         # faster-whisper(本地, 需 pip install .[asr]) | openai(云端) | mock(离线演示)
+  backend: faster-whisper         # faster-whisper 本地转写，openai 云端转写，mock 仅模拟转写（完整离线演示请用 --mock）
   model: small                    # faster-whisper 模型尺寸; openai 后端填 whisper-1
   language: zh
   base_url: https://api.openai.com/v1
@@ -29,7 +29,7 @@ keyframes:
 
 style:
   anime_style: "日式2D动漫风格，赛璐璐上色，干净线稿，柔和光影，电影感构图"
-  aspect_ratio: "9:16"            # 与原视频画幅保持一致
+  aspect_ratio: "9:16"            # 目标画幅，可按原片手动调整
   fps: 24
   negative_prompt: "写实, 真人, 3D渲染, 水印, 字幕, 文字, logo, 多余手指, 肢体畸形, 模糊, 低画质"
 

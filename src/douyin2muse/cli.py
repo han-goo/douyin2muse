@@ -6,20 +6,18 @@ import sys
 from typing import List, Optional
 
 from . import __version__
-from .config import ConfigError, load_config
-from .llm import LLMError
+from .config import load_config
 from .pipeline import run
-from .share_parser import ParseError
-from .transcribe import ASRError
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="douyin2muse",
-        description="解析抖音分享链接 → 完整分镜脚本 + 角色三视图定模 → Muse 动漫风格复刻指令包",
+        description="从抖音分享链接、本地视频或转写稿整理分镜、角色三视图提示词和 Muse 脚本包。",
         epilog=(
             "示例:\n"
-            "  douyin2muse --mock -o examples/sample_output\n"
+            "  douyin2muse --mock -o demo-output\n"
+            "  douyin2muse --from-transcript transcript.txt -o out\n"
             "  douyin2muse \"7.43 复制打开抖音… https://v.douyin.com/xxxx/ …\" -o out\n"
             "  douyin2muse --local-video demo.mp4 -o out\n"
             "  douyin2muse --local-video demo.mp4 --from-transcript transcript.txt -o out\n"
@@ -36,7 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ratio", metavar="R", help="覆盖画幅比例，如 9:16 / 16:9")
     p.add_argument("--no-vision", action="store_true", help="不使用关键帧视觉理解，仅凭转写生成分镜")
     p.add_argument("--gen-sheets", action="store_true", help="调用图像接口生成角色三视图定模图（需 image.enabled=true）")
-    p.add_argument("--max-frames", type=int, metavar="N", help="关键帧数量上限")
+    p.add_argument("--max-frames", type=int, metavar="N", help="关键帧数量上限（正整数，1 表示仅取首帧）")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
 
@@ -51,7 +49,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             cfg["style"]["aspect_ratio"] = args.ratio
         if args.no_vision:
             cfg["llm"]["vision"] = False
-        if args.max_frames:
+        if args.max_frames is not None:
             cfg["keyframes"]["max_frames"] = args.max_frames
         result = run(source=args.source, local_video=args.local_video, mock=args.mock,
                      output=args.output, cfg=cfg, from_transcript=args.from_transcript,
@@ -63,11 +61,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"画面细节待确认镜头: {', '.join(result['uncertain_shots'])}")
         print("下一步: 把 muse_prompt.md 整体交给 Muse，先按第 2 节生成三视图定模，再逐镜头生成。")
         return 0
-    except (ParseError, ASRError, LLMError, ConfigError) as e:
-        print(f"\n❌ {e}", file=sys.stderr)
-        return 1
-    except (FileNotFoundError, ValueError, RuntimeError) as e:
-        print(f"\n❌ {e}", file=sys.stderr)
+    except (OSError, ValueError, RuntimeError) as e:
+        print(f"\n错误：{e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("\n已取消", file=sys.stderr)

@@ -8,13 +8,20 @@ from typing import Any, Dict, List
 from .schema import NARRATOR, Storyboard
 
 
+def _source_label(meta: Dict[str, Any]) -> str:
+    source = meta.get("share_url_input") or meta.get("source") or "本地视频"
+    labels = {"transcript": "外部转写稿", "local_video": "本地视频",
+              "douyin_share": "抖音分享链接", "mock": "离线演示"}
+    return labels.get(source, source)
+
+
 def render_storyboard_md(sb: Storyboard) -> str:
     """人类可读的完整分镜脚本文档。"""
     m = sb.meta
     lines = [
         "# 分镜脚本",
         "",
-        f"- 来源: {m.get('share_url_input') or m.get('source') or '本地视频'}",
+        f"- 来源: {_source_label(m)}",
         f"- 标题: {m.get('title') or '（未知）'}",
         f"- 作者: {m.get('author') or '（未知）'}",
         f"- 总时长: {sb.total_duration}s ｜ 镜头数: {len(sb.shots)} ｜ 画幅: {sb.style_guide.aspect_ratio}",
@@ -94,7 +101,7 @@ def render_muse_prompt(sb: Storyboard) -> str:
         "## 0. 任务目标",
         "",
         f"以动漫风格复刻以下短视频：**保留原片剧情、台词、节奏与镜头语言，角色与画面全部动漫化重绘**。",
-        f"源视频: {m.get('share_url_input') or m.get('source') or '本地视频'} ｜ 标题: {m.get('title') or '（未知）'}",
+        f"素材来源: {_source_label(m)} ｜ 标题: {m.get('title') or '（未知）'}",
         f"总时长 {sb.total_duration}s，共 {len(sb.shots)} 个镜头，画幅 {sg.aspect_ratio}，{sg.fps}fps。",
         "",
         f"剧情梗概：{sb.synopsis}",

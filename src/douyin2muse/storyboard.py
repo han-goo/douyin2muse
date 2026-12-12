@@ -61,8 +61,8 @@ def _build_user_text(segments: List[Segment], meta: Dict[str, Any],
     lines += [s.to_line() for s in segments] or ["（无语音内容，请仅依据关键帧划分镜头）"]
     if frames and not vision:
         lines += ["", "【关键帧时间点（秒，未提供图像）】", ", ".join(f"{t:.2f}" for t, _ in frames)]
-    if not frames:
-        lines += ["", "（本次未提供关键帧，所有画面细节均需标注 uncertain=true）"]
+    if not vision:
+        lines += ["", "（本次未提供关键帧图像，所有画面细节均需标注 uncertain=true）"]
     lines += ["", "请输出符合系统指令的完整分镜 JSON。"]
     return "\n".join(lines)
 
@@ -98,6 +98,9 @@ def generate_storyboard(segments: List[Segment],
             last_errors = [f"输出解析失败: {e}"]
             sb = None
         if sb is not None and not last_errors:
+            if not vision:
+                for shot in sb.shots:
+                    shot.uncertain = True
             ensure_character_locks(sb)
             return sb
         # 带错误信息重试一次

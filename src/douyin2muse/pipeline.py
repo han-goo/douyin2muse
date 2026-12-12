@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from . import __version__
 from .characters import ensure_character_locks, generate_sheets
-from .keyframes import extract_keyframes
+from .keyframes import FrameError, extract_keyframes, validate_max_frames
 from .render import write_package
 from .schema import storyboard_from_dict, validate_storyboard, StyleGuide
 from .share_parser import download_video, resolve_source
@@ -29,6 +29,7 @@ def run(source: Optional[str] = None,
     """执行完整流水线，返回结果摘要。"""
     from .config import load_config
     cfg = cfg or load_config()
+    validate_max_frames(cfg["keyframes"]["max_frames"])
     os.makedirs(output, exist_ok=True)
     meta: Dict[str, Any] = {"extracted_at": datetime.now(timezone.utc).isoformat(),
                             "tool": f"douyin2muse/{__version__}"}
@@ -54,10 +55,9 @@ def run(source: Optional[str] = None,
         errors = validate_storyboard(sb)
         if errors:
             raise RuntimeError("内置演示数据未通过校验: " + "; ".join(errors))
-        ensure_character_locks(sb)
     else:
         if local_video:
-            if not os.path.exists(local_video):
+            if not os.path.isfile(local_video):
                 raise FileNotFoundError(f"本地视频不存在: {local_video}")
             video_path = local_video
             meta.update({"source": "local_video", "local_video": local_video})
@@ -71,8 +71,10 @@ def run(source: Optional[str] = None,
             video_path = download_video(info["play_url"], os.path.join(output, "source.mp4"),
                                         user_agent=cfg["parse"]["user_agent"])
             log(f"  视频已下载: {video_path}")
-        elif not from_transcript:
-            raise ValueError("请提供抖音分享链接/文案，或 --local-video 本地视频，或 --mock 演示。")
+        elif from_transcript:
+            meta["source"] = "transcript"
+        else:
+            raise ValueError("请提供抖音分享链接、--local-video 本地视频或 --from-transcript 转写稿，也可用 --mock 演示。")
 
         # 2) 转写
         if from_transcript:
@@ -84,14 +86,21 @@ def run(source: Optional[str] = None,
         log(f"  转写片段: {len(segments)} 条")
 
         # 3) 关键帧
-        if video_path:
+        if video_path and cfg["llm"].get("vision", True):
             log("步骤 3/5: 提取关键帧…")
-            frames = extract_keyframes(video_path, os.path.join(output, "keyframes"),
-                                       max_frames=cfg["keyframes"]["max_frames"],
-                                       scene_threshold=cfg["keyframes"]["scene_threshold"])
+            try:
+                frames = extract_keyframes(video_path, os.path.join(output, "keyframes"),
+                                           max_frames=cfg["keyframes"]["max_frames"],
+                                           scene_threshold=cfg["keyframes"]["scene_threshold"])
+            except FrameError as exc:
+                if not segments:
+                    raise
+                log(f"  {exc} 将仅使用转写稿。")
             log(f"  关键帧: {len(frames)} 张")
         else:
-            log("步骤 3/5: 无视频输入，跳过关键帧（画面细节将标注不确定）")
+            log("步骤 3/5: 跳过关键帧，仅使用转写稿。")
+        if not frames and not segments:
+            raise ValueError("没有可用的语音或画面，请提供 --from-transcript 转写稿或启用视觉分析。")
 
         # 4) 分镜生成
         log(f"步骤 4/5: LLM 生成完整分镜脚本（model={cfg['llm']['model']}）…")
@@ -101,15 +110,18 @@ def run(source: Optional[str] = None,
     # 5) 定模与输出
     log("步骤 5/5: 角色三视图定模 + 渲染脚本包…")
     ensure_character_locks(sb)
+    # 先保留分镜和提示词，即使后续可选的图像接口失败也能继续使用。
+    files = write_package(output, sb, segments)
     sheet_paths: List[str] = []
     if gen_sheets and sb.characters:
-        if not cfg["image"].get("enabled"):
+        if mock:
+            log("  离线演示已跳过图像接口，三视图提示词已写入脚本包。")
+        elif not cfg["image"].get("enabled"):
             log("  提示: config.yaml 中 image.enabled=false，已跳过定模图生成（提示词已写入脚本包）")
         else:
             sheet_paths = generate_sheets(sb, cfg["image"], os.path.join(output, "character_sheets"))
             log(f"  定模图: {len(sheet_paths)} 张")
-    files = write_package(output, sb, segments)
-    log(f"完成 ✅ 脚本包已输出到 {os.path.abspath(output)}")
+    log(f"完成，脚本包已输出到 {os.path.abspath(output)}")
     return {
         "output_dir": os.path.abspath(output),
         "files": files + sheet_paths,

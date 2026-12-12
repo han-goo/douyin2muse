@@ -72,11 +72,24 @@ def load_config(path: Optional[str] = None) -> Dict[str, Any]:
     if candidate:
         if not os.path.exists(candidate):
             raise ConfigError(f"配置文件不存在: {candidate}")
-        with open(candidate, "r", encoding="utf-8") as f:
-            user_cfg = yaml.safe_load(f) or {}
+        try:
+            with open(candidate, "r", encoding="utf-8") as f:
+                user_cfg = yaml.safe_load(f)
+        except yaml.YAMLError as exc:
+            raise ConfigError(f"配置文件的 YAML 语法有误，请检查缩进和标点：{candidate}") from exc
+        if user_cfg is None:
+            user_cfg = {}
         if not isinstance(user_cfg, dict):
             raise ConfigError(f"配置文件格式错误（应为 YAML 映射）: {candidate}")
+        for section in DEFAULTS:
+            if section in user_cfg and not isinstance(user_cfg[section], dict):
+                raise ConfigError(f"配置节 {section} 应为 YAML 映射，请检查 {candidate}。")
         cfg = _deep_merge(cfg, user_cfg)
+        for section, key in (("llm", "vision"), ("image", "enabled")):
+            if not isinstance(cfg[section][key], bool):
+                raise ConfigError(f"{section}.{key} 请填写 true 或 false，不要加引号。")
+        if cfg["asr"]["backend"] == "openai" and "model" not in user_cfg.get("asr", {}):
+            cfg["asr"]["model"] = "whisper-1"
     return cfg
 
 

@@ -9,6 +9,8 @@ venv/
 .env
 config.yaml
 output/
+demo-output/
+out/
 *.mp4
 *.wav
 *.mp3

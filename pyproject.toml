@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "douyin2muse"
 version = "0.1.0"
-description = "解析抖音分享链接，提取完整分镜脚本与角色三视图定模，产出可直接交给 Muse 等视频生成 Agent 的动漫风格复刻指令包"
+description = "从抖音分享链接、本地视频或转写稿整理分镜、角色三视图提示词和 Muse 脚本包，支持离线演示。"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }

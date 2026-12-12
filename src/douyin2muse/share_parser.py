@@ -4,15 +4,17 @@
 
 注意：抖音 Web 端风控与页面结构经常变动，本模块采用"尽力而为 + 明确报错"策略；
 任何一步失败都会给出可操作的提示（例如改用 --local-video 传入已下载的视频）。
-仅访问抖音官方域名，不跟随站外跳转。
+短链和分享页逐跳检查抖音域名，视频文件从页面提供的播放地址下载。
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import tempfile
+from contextlib import closing
 from typing import Any, Dict, List, Optional
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import requests
 
@@ -61,24 +63,27 @@ def extract_aweme_id(url: str) -> Optional[str]:
 def resolve_short_url(url: str, timeout: int = 15, max_redirects: int = 5,
                       user_agent: str = "Mozilla/5.0") -> str:
     """跟随 3xx 重定向还原真实链接；只允许抖音域名，防止被带到站外。"""
-    session = requests.Session()
-    current = url
-    for _ in range(max_redirects + 1):
-        host = urlparse(current).hostname or ""
-        if not _is_douyin_host(host):
-            raise ParseError(f"重定向到了非抖音域名，已停止: {host}")
-        try:
-            resp = session.get(current, allow_redirects=False, timeout=timeout,
-                               headers={"User-Agent": user_agent})
-        except requests.RequestException as e:
-            raise ParseError(f"请求短链失败: {e}") from e
-        if resp.status_code in (301, 302, 303, 307, 308):
+    return _share_page(url, timeout, user_agent, max_redirects)[0]
+
+
+def _share_page(url: str, timeout: int, user_agent: str, max_redirects: int = 5):
+    with closing(requests.Session()) as session:
+        for _ in range(max_redirects + 1):
+            parsed = urlparse(url)
+            if parsed.scheme not in ("http", "https") or not _is_douyin_host(parsed.hostname or ""):
+                raise ParseError(f"重定向到了非抖音域名或不支持的协议，已停止: {parsed.hostname}")
+            try:
+                resp = session.get(url, allow_redirects=False, timeout=timeout,
+                                   headers={"User-Agent": user_agent})
+                resp.raise_for_status()
+            except requests.RequestException as e:
+                raise ParseError("获取抖音页面失败，可改用 --local-video 传入本地视频。") from e
+            if resp.status_code not in (301, 302, 303, 307, 308):
+                return url, resp.text
             loc = resp.headers.get("Location")
             if not loc:
                 raise ParseError("重定向响应缺少 Location 头")
-            current = loc
-            continue
-        return current
+            url = urljoin(url, loc)
     raise ParseError(f"重定向次数超过上限({max_redirects})，疑似风控拦截")
 
 
@@ -106,13 +111,8 @@ def fetch_metadata(aweme_id: str, timeout: int = 15,
     页面结构可能随抖音改版失效；失败时抛出 ParseError 并提示替代方案。
     """
     url = f"https://www.iesdouyin.com/share/video/{aweme_id}/"
-    try:
-        resp = requests.get(url, timeout=timeout, headers={"User-Agent": user_agent})
-        resp.raise_for_status()
-    except requests.RequestException as e:
-        raise ParseError(f"获取分享页失败: {e}。可改用 --local-video 传入已下载的视频。") from e
-
-    m = re.search(r"window\._ROUTER_DATA\s*=\s*(\{.*?\})\s*</script>", resp.text, re.DOTALL)
+    _, html = _share_page(url, timeout, user_agent)
+    m = re.search(r"window\._ROUTER_DATA\s*=\s*(\{.*?\})\s*;?\s*</script>", html, re.DOTALL)
     if not m:
         raise ParseError(
             "分享页未包含 _ROUTER_DATA（可能触发风控或页面已改版）。"
@@ -129,7 +129,7 @@ def fetch_metadata(aweme_id: str, timeout: int = 15,
 
     video = item.get("video") or {}
     play_urls: List[str] = ((video.get("play_addr") or {}).get("url_list")) or []
-    play_url = play_urls[0].replace("playwm", "play") if play_urls else ""
+    play_url = play_urls[0] if play_urls else ""
     duration_ms = video.get("duration") or 0
     return {
         "aweme_id": aweme_id,
@@ -146,20 +146,30 @@ def download_video(play_url: str, dest: str, timeout: int = 60,
     """流式下载视频到本地。"""
     if not play_url:
         raise ParseError("元数据中没有可用的播放地址。可改用 --local-video 传入已下载的视频。")
+    directory = os.path.dirname(os.path.abspath(dest))
+    temporary = None
     try:
         with requests.get(play_url, stream=True, timeout=timeout,
                           headers={"User-Agent": user_agent,
                                    "Referer": "https://www.douyin.com/"}) as resp:
             resp.raise_for_status()
-            os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
-            with open(dest, "wb") as f:
+            if resp.headers.get("Content-Type", "").lower().startswith(("text/", "application/json")):
+                raise ParseError("播放地址未返回视频，可改用 --local-video 传入本地视频。")
+            os.makedirs(directory, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=directory, suffix=".part", delete=False) as f:
+                temporary = f.name
                 for chunk in resp.iter_content(chunk_size=1 << 16):
                     if chunk:
                         f.write(chunk)
+        if os.path.getsize(temporary) < 1024:
+            raise ParseError("下载到的文件过小，可改用 --local-video 传入本地视频。")
+        os.replace(temporary, dest)
+        temporary = None
     except requests.RequestException as e:
-        raise ParseError(f"视频下载失败: {e}。可改用 --local-video 传入已下载的视频。") from e
-    if os.path.getsize(dest) < 1024:
-        raise ParseError("下载到的文件过小，疑似被风控拦截返回了占位内容。")
+        raise ParseError("视频下载失败，可改用 --local-video 传入本地视频。") from e
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
     return dest
 
 

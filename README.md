@@ -1,140 +1,74 @@
-# douyin2muse
+# douyin2muse · 短视频分镜助手
 
-**解析抖音分享链接 → 提取完整分镜脚本 + 角色三视图定模 → 产出可直接交给 Muse 等视频生成 Agent 的动漫风格复刻指令包。**
+把抖音分享链接、本地视频或转写稿整理成分镜表、角色三视图提示词和可交给 Muse 的脚本包。你可以先核对台词、镜头时间和人物设定，再决定是否生成定模图。视频合成需要使用另外的视频工具。
 
-你丢进来一条抖音分享链接，它还给你一个"高确定性"的脚本包：剧情、台词、时间轴、景别运镜逐镜头还原，主要角色附带三视图定模提示词与一致性锁定规则——Muse 拿到后先定模、再逐镜头生成，人物不走偏。
+[查看示例分镜](examples/sample_output/storyboard.md) · [角色设定](examples/sample_output/characters.md) · [完整 Muse 脚本](examples/sample_output/muse_prompt.md)
 
-```
-抖音分享文案/链接
-      │  share_parser   短链溯源 → 作品元数据 → 视频下载
-      ▼
-   视频文件 ──────────┐
-      │  transcribe   │  keyframes
-      ▼               ▼
- 带时间戳转写文本   场景切换关键帧
-      └───────┬───────┘
-              ▼  storyboard (LLM, 严格 JSON Schema + 程序校验)
-        完整分镜脚本 Storyboard
-              │  characters   三视图定模提示词 + 锁定规则
-              ▼  render
-┌─────────────────────────────────────────┐
-│ storyboard.json   机器可读数据契约        │
-│ storyboard.md     人类可读分镜脚本        │
-│ characters.md     角色定模卡(三视图)      │
-│ muse_prompt.md    ★ Muse 交接指令包      │
-│ transcript.txt    带时间戳转写稿          │
-│ meta.json         来源元数据              │
-└─────────────────────────────────────────┘
-```
+## 先试离线演示
 
-## 特性
-
-- **分享文案直接输入**：自动从"7.43 复制打开抖音…"这类文案中提取短链并溯源到作品。
-- **完整分镜脚本**：每个镜头含唯一 ID、精确起止时间、景别、运镜、出镜角色、画面动作、动漫化画面提示词、逐字台词（说话人+情绪）、声音设计、转场。
-- **角色三视图定模**：主要角色输出外观锁定规格 + 正面/侧面/背面三视图生成提示词 + 一致性锁定规则；可选 `--gen-sheets` 直接调用图像接口产出定模图。
-- **高确定性设计**：台词逐字保留、时间轴以 ASR 为准、无法确认的画面细节显式标注 `uncertain`，禁止模型编造；JSON 输出经程序校验（ID 引用完整性、时间轴不重叠），失败自动带错误重试。
-- **多后端可插拔**：ASR 支持 faster-whisper（本地免费）/ OpenAI 兼容云端；LLM 支持任意 OpenAI 兼容端点（OpenAI / 豆包·火山方舟 / DeepSeek / 通义 / 本地 vLLM）。
-- **离线可验证**：`--mock` 用内置原创故事《雨夜送伞》跑通全链路，无需网络与 API Key。
-- **兜底路径**：抖音风控导致解析失败时，可 `--local-video` 传入已下载视频；已有转写稿可 `--from-transcript` 跳过 ASR。
-
-## 安装
+安装 Python 3.9 或更高版本，在项目根目录执行以下命令。
 
 ```bash
-git clone https://github.com/han-goo/douyin2muse.git
-cd douyin2muse
-pip install -e .            # 基础功能
-pip install -e .[asr]       # 需要本地语音转写时
-pip install -e .[dev]       # 开发/测试
+python -m pip install -e .
+python -m douyin2muse --mock -o demo-output
 ```
 
-依赖：Python ≥ 3.9；[ffmpeg](https://ffmpeg.org/)（关键帧提取与音频抽取必需）：
+打开 `demo-output/muse_prompt.md` 查看原创故事《雨夜送伞》。示例包含 5 个镜头、2 个角色、2 个场景，总时长 32 秒。安装完成后，`--mock` 不需要网络、密钥或 FFmpeg。即便同时指定 `--gen-sheets`，程序也只写提示词，不请求图像服务。
+
+## 处理自己的素材
+
+真实素材需要支持 OpenAI 兼容对话接口的模型。将 [config.example.yaml](config.example.yaml) 复制为 `config.yaml`，按服务商说明填写 `llm.base_url` 和 `llm.model`。程序会在地址末尾自动补上 `/chat/completions`，因此地址通常以 `/v1` 结尾。用环境变量 `OPENAI_API_KEY` 提供密钥，或通过对应配置节的 `api_key_env` 指定已有的环境变量名。也可以用 `--config 路径` 读取其他配置。
+
+| 已有素材 | 命令 | 需要准备 |
+| --- | --- | --- |
+| 只有转写稿 | `douyin2muse --from-transcript 台词.txt -o out` | 文本模型即可 |
+| 本地视频和转写稿 | `douyin2muse --local-video demo.mp4 --from-transcript 台词.txt -o out` | FFmpeg 和支持图像的模型，跳过语音转写 |
+| 只有本地视频 | `douyin2muse --local-video demo.mp4 -o out` | FFmpeg、语音转写和支持图像的模型 |
+| 抖音公开分享链接 | `douyin2muse "完整的分享文案或链接" -o out` | 同本地视频，另需公开分享页和可访问的播放地址 |
+
+**隐私与费用**　分镜服务会收到转写文本、标题、作者等素材信息，启用视觉分析时还会收到关键帧。云端转写会发送音频，出图服务会收到角色提示词。使用第三方服务前，请先确认素材授权、费用与数据处理方式。分享输出目录前，请检查文件中的原始链接、本地路径和转写内容。
+
+### 转写稿格式
+
+请用 UTF-8 保存，每行一句。推荐标注起止时间，单位为秒。
+
+```text
+[0.00-2.50] 雨停了吗？
+[2.50-5.00] 刚停，我们走吧。
+```
+
+也可以整份使用纯文本。分享页提供视频时长时，程序会将时长均分给各行。本地视频配纯文本、单独使用转写稿或分享页未提供时长时，每行按 4 秒估算。请勿混用两种格式。没有图像时，所有镜头都会标记 `uncertain=true`，请逐项核对画面细节。
+
+### 视频、语音与关键帧
+
+- 提取关键帧或音频前，安装 [FFmpeg](https://ffmpeg.org/)，确保终端能运行 `ffmpeg -version` 和 `ffprobe -version`。
+- 默认使用本地 faster-whisper 转写。执行 `python -m pip install -e ".[asr]"` 安装，首次使用可能下载模型。使用云端转写时，把 `asr.backend` 设为 `openai`，并按服务商要求修改 `asr.model`、地址和密钥变量名。
+- 已有人工转写稿时，`--from-transcript` 可跳过语音识别。没有音轨的视频也可按此方式处理。`asr.backend: mock` 只替换转写环节，仍会调用分镜服务。要完全离线演示，请使用 `--mock`。
+- 文本模型请加 `--no-vision`。此时程序跳过抽帧，仍会把转写稿交给分镜服务。使用视觉模型时，`--max-frames` 控制送入模型的关键帧数，默认上限为 12，设为 1 时仅取首帧。
+- 分享文案支持 `v.douyin.com` 短链和 `www.douyin.com/video/…` 视频页。短链及分享页只跟随抖音域名内的跳转。下载使用分享页提供的播放地址，可能涉及视频分发域名。页面结构变化、访问受限或无播放地址时，请使用有权限处理的本地文件。
+
+## 查看和使用结果
+
+| 文件 | 用途 |
+| --- | --- |
+| `storyboard.md` | 核对每个镜头的时间、画面、台词、声音和转场 |
+| `characters.md` | 检查角色外观及正面、侧面、背面三视图提示词 |
+| `muse_prompt.md` | 交给 Muse 的完整说明，先确定角色，再逐镜头生成 |
+| `storyboard.json` | 供其他程序读取的结构化分镜 |
+| `meta.json` | 素材来源信息 |
+| `transcript.txt` | 有转写内容时保存的带时间戳文本 |
+
+可用 `--style "国风水墨"` 修改全局风格和角色三视图提示词，用 `--ratio 16:9` 指定目标画幅。默认画幅为 `9:16`，不会自动读取原片比例。请核对各镜头的提示词与全局风格是否一致。
+
+要直接生成角色定模图，需在配置中将 `image` 下的 `enabled` 设为 `true` 并添加 `--gen-sheets`。脚本包会先保存，图像接口正常返回时图片写入 `character_sheets/`。处理分享链接时，程序还会下载 `source.mp4`，抽取的画面保存在 `keyframes/`。每份素材建议使用不同输出目录，以免覆盖之前的文件或混入旧素材。
+
+## 开发与测试
 
 ```bash
-# Ubuntu/Debian
-sudo apt install ffmpeg
-# macOS
-brew install ffmpeg
+python -m pip install -e ".[dev]"
+python -m pytest -q
 ```
 
-## 快速开始
+测试模拟分享页面和模型响应，无需真实账号或接口密钥。安装 FFmpeg 后还会生成一段纯色测试视频，验证本地视频抽帧和转写稿输入。
 
-**1）先离线跑通（无需任何 Key）：**
-
-```bash
-douyin2muse --mock -o examples/sample_output
-```
-
-**2）配置真实链路：**
-
-```bash
-cp config.example.yaml config.yaml   # 按需修改端点与模型
-export OPENAI_API_KEY=sk-...         # 或指向你在 config 中自定义的环境变量名
-```
-
-**3）解析真实分享链接：**
-
-```bash
-douyin2muse "7.43 复制打开抖音，看看【某作者的作品】… https://v.douyin.com/xxxx/ …" -o out
-```
-
-**4）解析失败时的兜底：**
-
-```bash
-douyin2muse --local-video demo.mp4 -o out
-douyin2muse --local-video demo.mp4 --from-transcript transcript.txt -o out
-```
-
-常用参数：`--style "国风水墨动漫"` 覆盖风格；`--ratio 16:9` 覆盖画幅；`--no-vision` 仅凭文本生成分镜；`--max-frames 16` 提高关键帧密度；`--gen-sheets` 生成定模图（需 `image.enabled: true`）。
-
-## 交给 Muse 的正确姿势
-
-1. 打开输出目录中的 **`muse_prompt.md`**，整体粘贴给 Muse。
-2. **先执行第 2 节**：为每个角色生成三视图定模图（正面/侧面/背面），人工确认外观符合预期后锁定。
-3. 再按第 4 节逐镜头生成：每个镜头都引用定模图与场景设定，时长按分镜表精确控制。
-4. 按第 5 节时间轴组装、混音，交付前过一遍第 6 节一致性校验清单。
-5. 标注 `uncertain` 的镜头允许 Muse 合理补全视觉细节，但剧情与台词不得改动。
-
-`storyboard.json` 是同一份数据的机器可读版本，便于你写脚本做二次自动化。
-
-## 输出结构
-
-```
-out/
-├── muse_prompt.md      ★ 直接交给 Muse 的完整指令包
-├── storyboard.json     结构化分镜（数据契约）
-├── storyboard.md       人类可读分镜脚本
-├── characters.md       角色定模卡 + 三视图提示词
-├── transcript.txt      带时间戳转写稿
-├── meta.json           来源元数据
-├── source.mp4          下载的原视频（链接模式）
-├── keyframes/          关键帧
-└── character_sheets/   三视图定模图（--gen-sheets 时）
-```
-
-## 已知限制
-
-- **抖音风控**：Web 端页面结构与风控策略经常变动，链接解析采用尽力而为策略；失败时请用 `--local-video` 兜底（自行下载视频后传入）。解析仅访问抖音官方域名，不跟随站外跳转。
-- **无语音视频**：纯 BGM/字幕类视频没有可转写语音，分镜将主要依赖关键帧；建议配合 `--from-transcript` 提供人工整理的文案。
-- **画面细节推断**：关闭视觉（`--no-vision`）或关键帧稀疏时，画面细节会标注 `uncertain`，这是刻意的诚实设计，不是缺陷。
-- **三视图质量**：定模图由生成模型产出，锁定前请人工检查三视图一致性；这是防走偏流程中唯一必须人工把关的环节。
-
-## 合规声明
-
-本项目仅供个人学习、研究与二次创作实验。原视频的著作权归原作者所有：
-
-- 请勿将复刻成品用于商业用途或冒充原作发布；
-- 公开发布二创内容前请取得原作者授权，并遵守平台规则与相关法律法规；
-- 使用者应对输入内容与产出内容的使用方式自行负责。
-
-## 开发
-
-```bash
-pip install -e .[dev]
-pytest -q
-```
-
-CI 会在 Python 3.11 / 3.12 上运行单元测试与 mock 全链路冒烟测试。
-
-## License
-
-[MIT](LICENSE)
+本项目采用 [MIT 许可证](LICENSE)。请仅使用自有或获授权的素材。
